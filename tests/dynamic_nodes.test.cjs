@@ -17,7 +17,7 @@ const kinds = ["AnyInputSelector", "ImageTextPairSelector", "AnyMatchRouter", "S
 
 // Model the LiteGraph creation/configuration paths without the app's nodeCreated
 // extension callback: previews must already be normalized at that point.
-function create(kind) {
+function create(kind, { notifyRestoredSlots = false } = {}) {
     class Node {
         constructor() {
             this.inputs = [];
@@ -89,6 +89,18 @@ function create(kind) {
             }
             if (data.outputs) this.outputs = structuredClone(data.outputs);
             this.size = [...(data.size ?? [440, 2000])];
+            // LiteGraph announces restored slots before assigning widgets_values
+            // and calling onConfigure, including inputs with no link.
+            if (notifyRestoredSlots) {
+                for (const [index, input] of this.inputs.entries()) {
+                    this.onConnectionsChange(1, index, true, this.graph.links[input.link], input);
+                }
+                for (const [index, output] of this.outputs.entries()) {
+                    for (const link of output.links ?? []) {
+                        this.onConnectionsChange(2, index, true, this.graph.links[link], output);
+                    }
+                }
+            }
             for (const [index, widget] of this.widgets.entries()) {
                 if (data.widgets_values?.[index] !== undefined) widget.value = data.widgets_values[index];
             }
@@ -219,7 +231,7 @@ test("Any Match Router adds outputs without a later timer resetting edits", asyn
 });
 
 test("Any Match Router restores output links and text controls", () => {
-    const node = create("AnyMatchRouter");
+    const node = create("AnyMatchRouter", { notifyRestoredSlots: true });
     node.configure({
         outputs: [{ name: "any_out_1", type: "IMAGE", links: [700] }, { name: "any_out_3", type: "IMAGE", links: [701] }],
         widgets_values: ["match", "first", "", "third", ""],
@@ -228,6 +240,43 @@ test("Any Match Router restores output links and text controls", () => {
     assert.deepEqual(node.outputs.map(output => output.links), [[700], [701]]);
     assert.deepEqual(node.disconnected, []);
     assert.deepEqual(node.widgets.map(widget => widget.value), ["match", "first", "", "third", ""]);
+    assertHeight(node);
+});
+
+test("Any Match Router preserves links when switching between saved configurations", () => {
+    const node = create("AnyMatchRouter", { notifyRestoredSlots: true });
+    const first = {
+        inputs: [{ name: "any", type: "IMAGE", link: 600 }],
+        outputs: [{ name: "any_out_1", type: "IMAGE", links: [700, 702] }, { name: "any_out_3", type: "IMAGE", links: [701] }],
+        widgets_values: ["match", "first", "", "third", ""],
+    };
+    const second = {
+        inputs: [{ name: "any", type: "STRING", link: 601 }],
+        outputs: [{ name: "any_out_2", type: "STRING", links: [800] }],
+        widgets_values: ["other", "", "second", ""],
+    };
+    for (const saved of [first, second, first, second, first]) {
+        node.configure(saved);
+        assert.deepEqual(node.outputs, saved.outputs);
+        assert.deepEqual(node.widgets.map(widget => widget.value), saved.widgets_values);
+        assert.deepEqual(node.disconnected, []);
+        assertHeight(node);
+    }
+    // User edits must still remove the corresponding output after loading.
+    edit(node, "text_1", "");
+    assert.deepEqual(names(node.outputs), ["any_out_3"]);
+    assert.deepEqual(node.outputs[0].links, [701]);
+    assert.deepEqual(node.disconnected, [700, 702]);
+});
+
+test("Any Match Router restores linked outputs through the highest option", () => {
+    const node = create("AnyMatchRouter", { notifyRestoredSlots: true });
+    const widgets_values = ["match", ...Array.from({ length: 64 }, (_, i) => `option ${i + 1}`)];
+    const outputs = Array.from({ length: 64 }, (_, i) => ({ name: `any_out_${i + 1}`, type: "*", links: [900 + i] }));
+    node.configure({ outputs, widgets_values });
+    assert.deepEqual(node.outputs, outputs);
+    assert.deepEqual(node.widgets.map(widget => widget.value), widgets_values);
+    assert.deepEqual(node.disconnected, []);
     assertHeight(node);
 });
 

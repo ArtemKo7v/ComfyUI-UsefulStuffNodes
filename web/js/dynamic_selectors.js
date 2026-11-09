@@ -98,7 +98,7 @@ const syncRouterOutputs = n => {
     }
 };
 function normalizeRouter(n) {
-    if (n.__anyMatchRouterUpdating) return;
+    if (n.__anyMatchRouterUpdating || n.__anyMatchRouterConfiguring) return;
     n.__anyMatchRouterUpdating = true;
     try {
         let xs = routerOptions(n);
@@ -143,6 +143,23 @@ function restoreRouter(n, data) {
     }
 }
 function installRouter(n) {
+    const configure = n.configure;
+    n.configure = function() {
+        // LiteGraph restores slots and announces connections before widget values.
+        // Wait for the entire configure call: normalizing sooner removes saved
+        // outputs (and their links) based on empty or stale text controls.
+        const configuring = this.__anyMatchRouterConfiguring;
+        this.__anyMatchRouterConfiguring = true;
+        let result;
+        try {
+            result = configure.apply(this, arguments);
+        } finally {
+            this.__anyMatchRouterConfiguring = configuring;
+        }
+        normalizeRouter(this);
+        dirty(this);
+        return result;
+    };
     const configured = n.onConfigure;
     n.onConfigure = function(data) {
         // The graph has already restored output links before onConfigure.
